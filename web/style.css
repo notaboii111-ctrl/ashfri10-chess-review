@@ -78,3 +78,6 @@ body.choosing nav { display: none; }
 .pick { text-decoration: none; color: inherit; cursor: pointer; }
 .pick:hover { border-color: #ddd; }
 textarea#pgn { width: 100%; box-sizing: border-box; min-height: 110px; margin: 8px 0; }
+.btns.wrap { flex-wrap: wrap; }
+.btns.wrap button { flex: 1 1 auto; }
+.btns small { opacity: .7; }

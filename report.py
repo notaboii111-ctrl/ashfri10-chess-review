@@ -289,6 +289,36 @@ def build(player=None):
     }
 
 
+def highlights(player=None):
+    """The player's brilliant moves, and the tricky ones the opponent failed to answer."""
+    player = player or engine.CURRENT
+    both = reviewed(player)
+    published = {tuple(raw["moves"]) for raw, r in both if not r["id"].startswith("pgn-")}
+    out = {"brilliant": [], "tricky": [], "found": 0}
+    for raw, r in both:
+        c = my_color(r, player.user)
+        if not c or (r["id"].startswith("pgn-") and tuple(raw["moves"]) in published):
+            continue
+        o = "black" if c == "white" else "white"
+        for i, m in enumerate(r["moves"]):
+            if m["color"] != c:
+                continue
+            t = m["tricky"]
+            out["found"] += bool(t and t.get("status") == "found")
+            if m["label"] != "brilliant" and not (t and t.get("status") == "worked"):
+                continue
+            entry = {"game": r["id"], "ply": i, "n": i // 2 + 1, "san": m["san"], "uci": m["uci"], "fen": m["fen_before"],
+                     "color": c, "opponent": r["sides"][o]["name"], "end": r["end"], "kind": kind(raw),
+                     "score": outcome(r["sides"][c]["result"]) if r["sides"][c]["result"] else None}
+            if m["label"] == "brilliant":
+                out["brilliant"].append(entry)
+            if t and t.get("status") == "worked":
+                out["tricky"].append({**entry, "answer": t["answer"], "played": t["played"]})
+    for key in ("brilliant", "tricky"):
+        out[key].sort(key=lambda x: -(x["end"] or 0))
+    return out
+
+
 def game_list(which="rapid", player=None):
     player = player or engine.CURRENT
     out = []

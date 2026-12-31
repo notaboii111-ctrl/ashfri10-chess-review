@@ -9,7 +9,7 @@ const STATIC = !!window.STATIC; // the online copy: ready-made files, nothing to
 const address = url => {
   if (!STATIC) return WHO ? url + "?player=" + encodeURIComponent(WHO) : url;
   const name = url.slice("/api/".length);
-  return "api/" + (name === "players" || name === "pieces" || name === "built" ? "" : WHO + "/") + name + ".json";
+  return "api/" + (name === "players" || name === "pieces" || name === "built" || name === "puzzles" ? "" : WHO + "/") + name + ".json";
 };
 const api = async (url, body) => {
   if (STATIC && url.startsWith("/api/game/local-")) return Local.game(url.slice("/api/game/".length));
@@ -165,6 +165,28 @@ async function fast() {
       <td>${result(g.score)}</td><td>${val(g.accuracy)}</td><td>${g.blunders}</td><td class="dim">${esc(g.opening)}</td></tr>`).join("")}</table>`;
 }
 
+/* ---------- brilliant and tricky moves ---------- */
+let bestAll = { brilliant: false, tricky: false };
+async function best() {
+  const d = await api("/api/highlights");
+  const card = (x, text) => `<div class="box click" data-go="#game/${x.game}/${x.ply + 1}">
+    <b>${x.n}${x.color === "white" ? "." : "..."} ${esc(x.san)}</b> <span class="dim">against ${esc(x.opponent)}, ${date(x.end)}, ${x.kind}</span> ${x.score == null ? "" : result(x.score)}
+    <div style="margin:8px 0">${board(x.fen, { flip: x.color === "black", arrow: x.uci })}</div>${text}</div>`;
+  const section = (key, title, intro, text) => {
+    const list = d[key], shown = bestAll[key] ? list : list.slice(0, 9);
+    return `<h2>${title} (${list.length})</h2><div class="box dim">${intro}</div>
+      <div class="cols">${shown.map(x => card(x, text(x))).join("") || `<div class="box">None yet.</div>`}</div>
+      ${list.length > shown.length ? `<div class="btns"><button data-all="${key}">Show all ${list.length}</button></div>` : ""}`;
+  };
+  const draw = () => {
+    main.innerHTML = section("brilliant", "Brilliant moves", "A sound move that newly offers a piece. The arrow is your move.", () => "") +
+      section("tricky", "Tricky moves that worked", `A sound move that left them only one good answer, not an obvious one, and they missed it. They found the answer ${d.found} other times.`,
+        x => `<div>Their answer had to be <b>${esc(x.answer)}</b>. They played <b>${esc(x.played)}</b>.</div>`);
+    for (const b of main.querySelectorAll("[data-all]")) b.onclick = () => { bestAll[b.dataset.all] = true; draw(); };
+  };
+  draw();
+}
+
 /* ---------- one game ---------- */
 async function game(id, start) {
   const g = await api("/api/game/" + id);
@@ -258,7 +280,8 @@ async function game(id, start) {
     $("#bottom").innerHTML = who(flip ? "black" : "white");
     $("#say").innerHTML = !m ? `<div class="head"><span>${esc(g.opening || "Game review")}</span></div>Press Next key move, or use the arrow keys.` :
       `<div class="head"><span>${tag(m.label)}${esc(m.san)} ${WORD[m.label]}</span><span class="ev">${evalText(m.eval, m.mate)}</span></div>` +
-      (showBest ? `Best was <b>${esc(m.best_san)}</b>. ${esc(m.line)}` : esc(m.comment)) + (showMore ? `<div class="more">${esc(m.explain)}</div>` : "");
+      (showBest ? `Best was <b>${esc(m.best_san)}</b>. ${esc(m.line)}` : esc(m.comment)) + (showMore ? `<div class="more">${esc(m.explain)}</div>` : "") +
+      (m.tricky && !showBest ? `<div class="more"><b>Tricky:</b> the only good answer was <b>${esc(m.tricky.answer)}</b>${m.tricky.status === "worked" ? `, and it was missed (${esc(m.tricky.played)} instead)` : m.tricky.status === "found" ? ", and it was found" : ""}.</div>` : "");
     $("#best").classList.toggle("on", showBest);
     $("#explain").classList.toggle("on", showMore);
     for (const s of $("#moves").querySelectorAll("[data-p]")) s.classList.toggle("on", +s.dataset.p === ply);
@@ -350,6 +373,7 @@ function timeSection(g, mine, other) {
 let practiceSystem = false;
 const solved = new Set(JSON.parse(localStorage.getItem("solved") || "[]"));
 async function practice() {
+  if (practiceSource === "lichess") return lichess();
   const d = await api("/api/report");
   const key = p => p.game + ":" + p.ply;
   let list = [], at = 0, selected = null, state = "ask";
@@ -360,12 +384,12 @@ async function practice() {
   };
   function draw() {
     const p = list[at];
-    if (!p) { main.innerHTML = `<div class="box">No positions yet.</div>`; return; }
+    if (!p) { main.innerHTML = sourceButtons() + `<div class="box">No positions yet.</div>`; return; }
     const flip = p.color === "black";
     const text = { ask: `You played <b>${esc(p.played)}</b> here. Find something much better.`, wrong: "Not that one. Try again.",
       right: `Yes: <b>${esc(p.best_san)}</b>. It ${esc(p.why)}.`, shown: `It was <b>${esc(p.best_san)}</b>: it ${esc(p.why)}.` }[state];
     const done = state === "right" || state === "shown";
-    main.innerHTML = `<div class="review"><div id="board">${board(p.fen, { flip, selected, arrow: done ? p.best : null })}</div><div>
+    main.innerHTML = `${sourceButtons()}<div class="review"><div id="board">${board(p.fen, { flip, selected, arrow: done ? p.best : null })}</div><div>
       <div class="say"><div class="head"><span>${p.color === "white" ? "White" : "Black"} to move</span><span class="ev">${at + 1} / ${list.length}</span></div>${text}</div>
       <div class="btns"><button id="show">Show answer</button><button id="nextp">Next</button></div>
       <div class="btns">${ME.owner ? `<button id="sys" class="${practiceSystem ? "on" : ""}">Only system games</button>` : ""}<button data-go="#game/${p.game}/${p.ply + 1}">See the game</button></div>
@@ -421,7 +445,7 @@ async function route() {
     }
     for (const l of document.querySelectorAll("nav a")) l.classList.toggle("on", l.hash === "#" + page);
     PIECES ||= await api("/api/pieces");
-    await ({ home, games, daily, fast, practice, game: () => game(a, b) }[page] || home)();
+    await ({ home, games, daily, fast, best, practice, game: () => game(a, b) }[page] || home)();
   } catch (e) { main.innerHTML = `<div class="box">${esc(e.message)}</div>`; }
   window.scrollTo(0, 0);
 }
@@ -444,7 +468,7 @@ async function watchStatus() {
     $("#status").textContent = s.text;
     if (seen !== null && s.added > seen && !s.busy) {
       const page = location.hash.slice(1).split("/")[0] || "home";
-      if (page === "home" || page === "daily" || page === "fast" || (page === "games" && !$("#pgn")?.value)) route();
+      if (page === "home" || page === "daily" || page === "fast" || page === "best" || (page === "games" && !$("#pgn")?.value)) route();
     }
     if (!s.busy) seen = s.added;
   } catch (e) { $("#status").textContent = "The site is not running."; }

@@ -80,13 +80,32 @@ def is_endgame(board):
 def is_sacrifice(board, move):
     captured = board.piece_type_at(move.to_square)
     got = VALUE[captured] if captured else 0
+    if move.promotion:  # a new queen that gets taken has only cost the pawn
+        got += VALUE[move.promotion] - VALUE[chess.PAWN]
     after = board.copy(stack=False)
     after.push(move)
-    worst = 0
+    already = set()  # pieces that could be won before the move: leaving one there offers nothing new
+    if not board.is_check():
+        idle = board.copy(stack=False)
+        idle.turn, idle.ep_square = not board.turn, None
+        already = {sq for sq, p in idle.piece_map().items() if p.color == board.turn and see(idle, sq) >= 2}
     for sq, p in after.piece_map().items():
-        if p.color == board.turn and p.piece_type not in (chess.PAWN, chess.KING):
-            worst = max(worst, see(after, sq))
-    return worst - got >= 2
+        if p.color != board.turn or p.piece_type in (chess.PAWN, chess.KING) or (sq != move.to_square and sq in already):
+            continue
+        lost = see(after, sq) - got
+        if lost >= 2 and lost - _wins_back(after, sq) >= 2:
+            return True
+    return False
+
+
+def _wins_back(after, sq):
+    """If they take the piece on `sq`, what can be taken elsewhere straight away (they pick the capture that leaves least)."""
+    found = []
+    for capture in [m for m in after.legal_moves if m.to_square == sq]:
+        b = after.copy(stack=False)
+        b.push(capture)
+        found.append(max([0] + [see(b, t) for t, p in b.piece_map().items() if t != sq and p.color != b.turn]))
+    return min(found, default=0)
 
 
 def _loses_material(board, move, reply_pv):
@@ -212,6 +231,22 @@ def what_next(board, pv):
     return steps, (steps[-1]["swing"] if steps else 0)
 
 
+def tricky_answer(after, move, lines):
+    """`after`: the position `move` leaves the opponent in. The one good answer, if it is hard to see."""
+    if len(lines) < 2 or not lines[0][2] or after.is_check() or after.legal_moves.count() < 6:
+        return None
+    answer = chess.Move.from_uci(lines[0][2][0])
+    if not after.is_legal(answer) or win_for(lines[0][0], after.turn) - win_for(lines[1][0], after.turn) < 0.15:
+        return None
+    if after.is_capture(answer) and (answer.to_square == move.to_square or see(after, answer.to_square) > 0):
+        return None  # taking back, or taking something for free, is what anyone would do
+    idle = after.copy(stack=False)
+    idle.turn, idle.ep_square = not after.turn, None
+    if see(idle, answer.from_square) > 0:
+        return None  # so is moving a piece that is about to be lost
+    return after.san(answer), answer.uci()
+
+
 # ---------------------------------------------------------------- the review
 def _spent(clocks, i, base, inc):
     if clocks[i] is None:
@@ -309,6 +344,11 @@ def review(raw):
                 reply_mate = None if nxt[1] is None else (nxt[1] if after.turn == chess.WHITE else -nxt[1])
                 reply_tag, reply_text = motif(after, reply, nxt[2], reply_mate)
 
+        tricky = None
+        if loss <= 0.05 and not in_book and 0.2 <= after_win <= 0.9 and i + 1 < len(raw["moves"]):
+            hard = tricky_answer(after, move, pos[i + 1])
+            if hard:
+                tricky = {"answer": hard[0], "uci": hard[1]}
         steps, gain = what_next(after, nxt[2])
         spent, left = _spent(clocks, i, base, inc)
         critical = not only and (gap >= 0.10 or prev_loss >= 0.10)
@@ -321,13 +361,17 @@ def review(raw):
             "acc": move_accuracy(loss), "swing": abs(windows[i + 1] - windows[i]), "gap": round(gap, 4),
             "spent": spent, "left": left, "critical": critical, "endgame": endgame, "sacrifice": sacrifice,
             "best_tag": best_tag, "best_text": best_text, "reply_tag": reply_tag, "reply_text": reply_text,
-            "reply_san": reply_san, "next": steps, "next_gain": gain, "next_mate": nxt[1], "win_before": round(before, 3), "win_after": round(after_win, 3),
+            "reply_san": reply_san, "tricky": tricky, "next": steps, "next_gain": gain, "next_mate": nxt[1], "win_before": round(before, 3), "win_after": round(after_win, 3),
         }
         row["comment"] = comment(row)
         moves.append(row)
         prev_loss, prev_capture = loss, (move.to_square if board.is_capture(move) else None)
         board.push(move)
 
+    for m, reply in zip(moves, moves[1:]):  # did they find it?
+        if m["tricky"]:
+            m["tricky"]["status"] = "worked" if reply["loss"] >= 0.2 else "found" if reply["uci"] == m["tricky"]["uci"] else "partly"
+            m["tricky"]["played"] = reply["san"]
     return finish(raw, moves, opening)
 
 

@@ -27,12 +27,15 @@ for p in engine.players():
         save(f"{p.user}/game/{r['id']}", r)
     save(f"{p.user}/me", {"user": p.user, "owner": p.owner, "name": p.name})
     save(f"{p.user}/report", report.build(p))
+    save(f"{p.user}/highlights", report.highlights(p))
     for page, kind in (("games", "rapid"), ("daily", "daily"), ("fast", "fast")):
         save(f"{p.user}/{page}", report.game_list(kind, p))
     listing.append({"user": p.user, "name": p.name, "games": len(reviews)})
     print(p.user, len(reviews), "games", flush=True)
 save("players", listing)
 save("pieces", chess.svg.PIECES)
+with open(os.path.join(engine.HERE, "data", "puzzles.json")) as f:
+    save("puzzles", json.load(f))
 save("built", {"time": int(time.time())})
 
 # pasted games: the review code goes along, to run in the browser
