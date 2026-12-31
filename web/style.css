@@ -77,3 +77,4 @@ nav .who { font-weight: 700; padding: 0 12px; }
 body.choosing nav { display: none; }
 .pick { text-decoration: none; color: inherit; cursor: pointer; }
 .pick:hover { border-color: #ddd; }
+textarea#pgn { width: 100%; box-sizing: border-box; min-height: 110px; margin: 8px 0; }

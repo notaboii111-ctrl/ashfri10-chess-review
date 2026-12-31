@@ -1,7 +1,7 @@
 """Writes the whole site as plain files into site/, for a web host that cannot run anything."""
-import json, os, shutil, time
+import json, os, shutil, time, zipfile
 
-import chess.svg
+import chess, chess.svg
 
 import engine, report
 
@@ -34,3 +34,21 @@ for p in engine.players():
 save("players", listing)
 save("pieces", chess.svg.PIECES)
 save("built", {"time": int(time.time())})
+
+# pasted games: the review code goes along, to run in the browser
+done = {}
+for p in engine.players():
+    for raw, r in report.reviewed(p):
+        done[" ".join(raw["moves"])] = r["id"]
+    save(f"{p.user}/done", done)
+with zipfile.ZipFile(os.path.join(OUT, "py.zip"), "w", zipfile.ZIP_DEFLATED) as z:
+    package = os.path.dirname(chess.__file__)
+    for folder, _, names in os.walk(package):
+        for n in names:
+            if n.endswith(".py"):
+                path = os.path.join(folder, n)
+                z.write(path, os.path.join("chess", os.path.relpath(path, package)))
+    for n in ("review.py", "pgn_review.py", "data/fit.json"):
+        z.write(os.path.join(engine.HERE, n), n)
+    for n in sorted(os.listdir(os.path.join(engine.HERE, "book"))):
+        z.write(os.path.join(engine.HERE, "book", n), "book/" + n)

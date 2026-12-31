@@ -12,6 +12,7 @@ const address = url => {
   return "api/" + (name === "players" || name === "pieces" || name === "built" ? "" : WHO + "/") + name + ".json";
 };
 const api = async (url, body) => {
+  if (STATIC && url.startsWith("/api/game/local-")) return Local.game(url.slice("/api/game/".length));
   const r = await fetch(address(url), body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);
   if (STATIC && !r.ok) throw new Error("Not found. Try again in a minute.");
   const data = await r.json();
@@ -116,13 +117,23 @@ async function games() {
       <td>${result(g.score)}</td><td>${val(g.accuracy)}</td><td>${g.blunders}</td><td class="dim">${esc(g.opening)}</td></tr>`).join("")}</table>`;
     for (const b of main.querySelectorAll("[data-f]")) b.classList.toggle("on", b.dataset.f === gameFilter);
   };
-  main.innerHTML = `<div class="box"${STATIC ? " hidden" : ""}><b>Review any other game</b><div class="dim">Paste a PGN (chess.com: Share, then PGN). Takes about a minute.</div>
+  const done = STATIC ? await api("/api/done") : {};
+  main.innerHTML = `<div class="box"><b>Review a game by pasting it</b><div class="dim">Paste a PGN (chess.com: Share, then PGN). Finished games only.</div>
+    <div>A lighter engine reviews PGN games right away. Then wait 30 minutes and the actual engine reviews it.</div>
+    <div class="dim">The actual engine only picks up your own chess.com games, and it can sometimes take longer. Other pasted games keep the lighter review.</div>
     <textarea id="pgn"></textarea><button id="go">Review it</button> <span id="msg" class="dim"></span></div>
+    ${Local.all().length ? `<div class="box"><b>Pasted on this device</b><table><tr><th>Date</th><th>White</th><th>Black</th><th>Lighter review</th><th>Actual engine</th></tr>
+      ${Local.all().map(x => `<tr><td>${date(x.review.end)}</td><td>${esc(x.review.sides.white.name)}</td><td>${esc(x.review.sides.black.name)}</td>
+        <td><a href="#game/${x.id}">open</a></td><td>${done[x.key] ? `<a href="#game/${done[x.key]}">ready, open</a>` : `<span class="dim">not yet</span>`}</td></tr>`).join("")}</table></div>` : ""}
     <div class="btns">${[["all", "All"], ["white", "White"], ["black", "Black"], ...(ME.owner ? [["system", "System games"]] : []), ["lost", "Losses"]].map(([f, n]) => `<button data-f="${f}">${n}</button>`).join("")}</div><div id="list"></div>`;
   for (const b of main.querySelectorAll("[data-f]")) b.onclick = () => { gameFilter = b.dataset.f; draw(); };
   $("#go").onclick = async () => {
     $("#go").disabled = true; $("#msg").textContent = "Analysing...";
-    try { location.hash = "#game/" + (await api("/api/pgn", { pgn: $("#pgn").value })).id; }
+    try {
+      const id = STATIC ? await Local.review($("#pgn").value, t => $("#msg").textContent = t)
+        : (await api("/api/pgn", { pgn: $("#pgn").value })).id;
+      if ((location.hash.slice(1).split("/")[0] || "home") === "games") location.hash = "#game/" + id; // unless they have moved on
+    }
     catch (e) { $("#msg").textContent = e.message; $("#go").disabled = false; }
   };
   draw();
